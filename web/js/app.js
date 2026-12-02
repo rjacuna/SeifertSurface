@@ -15,7 +15,7 @@ const state = { spacing: 0.45, bandwidth: 1.2, bulge: 0.7, angular: isMobile ? 9
                 coloring: 'soap', opacity: 1, wireframe: false, wire: true, thick: 0.02, ghost: false, axes: false,
                 rotate: false, soapmin: 100, soapmax: 800, soapopacity: 0.35, envbright: 1.2, wiremetal: 'gold' };
 let mesh = null, scaffold = null, wire = null, lastText = '', sizeRadius = 2;
-let phase = 'idle', settle = null, areas = [], lastStats = null, remarks = [];   // phase: idle | taming | settling
+let phase = 'idle', settle = null, areas = [], lastStats = null, filmWarning = '';   // phase: idle | taming | settling
 let surfaceGeom = null, frontMesh = null, backMesh = null, soapMesh = null, ghostMesh = null, wireGroup = null, axesGroup = null, tubeMaterials = [];
 const soap = () => state.coloring === 'soap';
 
@@ -366,7 +366,7 @@ function initWire() { wire = mesh ? Wire.init(mesh, wireOptions()) : null; if (w
 function startTaming() {
   if (!mesh || !wire) return;
   Wire.begin(wire, wireOptions()); history = []; tameTicks = 0;
-  phase = 'taming'; remarks = remarks.filter(r => !/^taming|^the film|^the wire stopped/.test(r)); setRemarks(remarks); schedule(); showButtons();
+  phase = 'taming'; filmWarning = ''; schedule(); showButtons();
 }
 function startSettling() {
   if (!mesh) return;
@@ -385,8 +385,8 @@ function tameTick() {
   const r = Wire.follow(wire, mesh, Minimal, { tangential: state.tangential });
   if (r) lastStats = r;
   if (r && r.pinched) {
-    remarks.push(`the wire stopped after ${wire.steps} steps of taming: the film could not follow it further, a handle of the surface closing`);
-    setRemarks(remarks); buildSurfaceObjects(); buildWire(); keepInView(); startSettling(); return;
+    filmWarning = 'The wire stopped where the film could still follow.';
+    buildSurfaceObjects(); buildWire(); keepInView(); startSettling(); return;
   }
   if (r && tameTicks++ % HISTORY_EVERY === 0) { history.push(snap); if (history.length > HISTORY_MAX) history.shift(); }
   if (r) { buildSurfaceObjects(); buildWire(); keepInView(); }
@@ -402,9 +402,9 @@ function settleTick() {
       const back = history.pop();
       if (back) {
         Wire.rollback(wire, mesh, back, Minimal); buildSurfaceObjects(); buildWire(); startSettling();
-        if (!remarks.some(x => /^the film could not settle/.test(x))) { remarks.push('the film could not settle on the wire as far out as it was tamed, a handle of the surface closing, so the wire is shown back where it could'); setRemarks(remarks); }
+        filmWarning = 'The wire was rolled back to where the film could settle.';
       }
-      else { phase = 'idle'; remarks.push('the film pinches here: a handle of the surface is closing, so no film of this genus sits on this wire'); setRemarks(remarks); }
+      else { phase = 'idle'; filmWarning = 'The film pinches and its genus may be incorrect.'; }
       break;
     }
     if (s.harmonic && areas.length > 5 && (areas[areas.length - 6] - s.area) / s.area < Math.pow(10, state.stop)) { phase = 'idle'; break; }
@@ -415,9 +415,9 @@ function settleTick() {
 }
 function setStatus(html) { $('status').innerHTML = html; }
 // only while something is happening: the taming and the settling take seconds, and a frozen-looking picture is
-// worse than a line of numbers.  A settled film says nothing.
+// worse than a line of numbers. A settled film only shows a warning if it pinched.
 function showStatus() {
-  if (!mesh || phase === 'idle') { setStatus(''); return; }
+  if (!mesh || phase === 'idle') { setStatus(mesh && filmWarning ? `<span class="err">${esc(filmWarning)}</span>` : ''); return; }
   const A = Minimal.area(mesh).toFixed(3);
   if (phase === 'taming') setStatus(`taming the wire: step ${wire.steps}, ×${(Wire.thinLength(wire) / wire.L0).toFixed(2)} long, area ${A}`);
   else setStatus(`settling the film: round ${settle.round}${lastStats && lastStats.harmonic ? ' (harmonic)' : ''}, area ${A}`);
@@ -427,7 +427,7 @@ function resetSurface() {
   if (!scaffold) return;
   phase = 'idle';
   mesh.pos = scaffold.pos.slice(); mesh.tri = scaffold.tri.slice(); mesh.kind = scaffold.kind.slice(); mesh.fixed = scaffold.fixed.slice(); mesh.loops = scaffold.loops.map(l => l.slice());
-  Minimal.prepare(mesh); initWire(); lastStats = null; areas = []; remarks = remarks.filter(r => !/^taming|^the film|^the wire stopped/.test(r)); setRemarks(remarks);
+  Minimal.prepare(mesh); initWire(); lastStats = null; areas = []; filmWarning = '';
   sizeRadius = scaffold.sizeRadius; buildSurfaceObjects(); buildWire(); showStatus(); showButtons();
   if (state.auto) startTaming();
 }
@@ -448,7 +448,6 @@ const esc = t => String(t).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', 
 const mixed = str => String(str).split('$').map((part, i) => i % 2 ? T(part) : esc(part)).join('');
 for (const el of document.querySelectorAll('.tex')) katex.render(el.textContent, el, { throwOnError: false, output: 'html' });
 function setInfo(html, cls) { const el = $('info'); el.innerHTML = html; el.className = cls || ''; }
-function setRemarks(notes) { const el = $('remarks'); el.innerHTML = notes.map(mixed).join('<br>'); el.hidden = !notes.length; }
 let buildToken = 0;
 // The info line: what to call the knot, then what is read off the braid.  The name is the common one if it has
 // one, else its Rolfsen tag, else the modern name of the tables; a braid word that is no knot of the tables is
@@ -531,7 +530,7 @@ function nextFrame() { return new Promise(r => { let done = false; const go = ()
 async function build(text, opts = {}) {
   text = (text || '').trim(); if (!text) return;
   lastText = text; $('input').value = text; updateHash(text);
-  $('busy').hidden = false; phase = 'idle'; remarks = []; setRemarks(remarks); await nextFrame();
+  $('busy').hidden = false; phase = 'idle'; filmWarning = ''; showStatus(); await nextFrame();
   try {
     const parsed = Seifert.parseBraid(text);
     if (parsed.error) throw new Error(parsed.error);
@@ -569,10 +568,8 @@ async function build(text, opts = {}) {
       const rec = tableByWord.get(JSON.stringify(word));
       if (rec) renderInfoLine(word, bd, label, rec.name);
     }).catch(() => {});
-    remarks.push(`scaffold: ${scaffold.tri.length / 3} triangles, wire of ${scaffold.loops.reduce((s, l) => s + l.length, 0)} points${state.round ? `, corners rounded at $${state.round}R$` : ''}` +
-                 (film ? `; the film shipped with the app, ${film.steps} taming steps` : ''));
-    if (film && film.pinched) remarks.push('the film pinched while it was computed: a handle of the surface closed, so what is drawn is not a surface of this genus');
-    setRemarks(remarks); showStatus(); showButtons();
+    if (film && film.pinched) filmWarning = 'The film pinches and its genus may be incorrect.';
+    showStatus(); showButtons();
     if (!film && state.auto) startTaming();
   } catch (e) {
     mesh = null; scaffold = null; wire = null; disposeObject(frontMesh); disposeObject(backMesh); disposeObject(soapMesh); disposeObject(ghostMesh); disposeObject(wireGroup); frontMesh = backMesh = soapMesh = ghostMesh = wireGroup = null;

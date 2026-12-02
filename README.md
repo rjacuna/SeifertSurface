@@ -204,7 +204,7 @@ built in the wire's own geometry, which is in the plan below.
 Taming and settling take a few seconds, which is a few seconds of watching a scaffold turn into a knot. Worth
 watching once; not every time one opens the page. So `web/data/precompute.mjs` runs the pipeline under Node for
 every example of the menu, with the app's own modules and its default parameters, and writes each result to
-`web/data/films/`: a header with the counts and the numbers the app shows (the taming steps, the wire's length
+`web/data/films/`: a header with the counts and the film metadata (the taming steps, the wire's length
 before and after, the scaffold's edge length, the area), then the vertex positions in single precision, the
 triangles, and the scaffold kinds each vertex came from. 150 kB apiece, 2.8 MB in all, one file fetched per knot,
 and the knot is on the screen in about 50 ms instead of the ten seconds it takes to compute. Everything else is recomputed when the file is read: the boundary loops from the triangles, the coarse wire

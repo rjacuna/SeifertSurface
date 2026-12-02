@@ -3,7 +3,7 @@
 
    A file holds one surface: the vertex positions (single precision, enough for a mesh whose edges are 0.02 or
    longer), the triangles, and the vertex kinds of the scaffold they came from (the disks-and-bands coloring), after
-   a header with the counts and the few numbers the app shows -- the taming steps, the wire's length then and now,
+   a header with the counts and the film metadata -- the taming steps, the wire's length then and now,
    the scaffold's edge length, the area.  Everything else is recomputed on load: the boundary loops from the mesh
    (Seifert.boundaryLoops), the coarse wire from those loops (Wire.init), the scaffold from the braid word, which is
    what Reset goes back to.
