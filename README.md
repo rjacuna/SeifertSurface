@@ -58,7 +58,12 @@ changed, the most steps), **Film** (how often to remesh,
 tangential smoothing, rounds per tick, when the film counts as settled), **Display** (two-sided coloring, or by disk
 and band, or by mean curvature, or the soap film with its thickness range, opacity, light and what the wire is: gold,
 polished aluminum, steel, dark metal, or string;
-wireframe, the wire and its thickness, the scaffold as a ghost, axes, PNG, a shareable link `#word`).
+wireframe, the wire and its thickness, the scaffold as a ghost, and axes). In **Display**, **Rotate automatically**
+spins the view in the plane of the screen and is off by default. **Export GIF** saves one complete, seamlessly looping turn from the
+current view. **Ray-trace PNG** renders a still of the current surface and camera with Tachyon in a
+WebAssembly worker. It uses the same film thickness and interference spectrum as the interactive view.
+The export uses a translucent film material and a gold boundary, with the thickness, opacity and wire
+visibility from Display. **PNG** saves the interactive view, and **Copy link** copies a link to the current braid.
 
 Conventions are Sage's: `σᵢ` is the positive crossing, so the closure of `σ₁³` is the right-handed trefoil, signature
 `−2`. The Seifert matrix is computed by the algorithm of Collins ([Col2013]) as Sage's `Link.seifert_matrix` does,
@@ -448,3 +453,13 @@ settles); a stress test of taming with film rounds.
 * S. Wang, A. Chern, *Computing minimal surfaces with differential forms*, ACM Trans. Graph. 40(4) (2021) 113.
 * T. Ekholm, B. White, D. Wienholtz, *Embeddedness of minimal surfaces with total boundary curvature at most 4π*, Ann. of Math. 155 (2002) 209–234.
 * KnotInfo (C. Livingston, A. H. Moore), https://knotinfo.math.indiana.edu; LinkInfo; SnapPy (M. Culler, N. Dunfield, M. Goerner, J. Weeks).
+
+
+## Tachyon stills
+
+`node tools/tachyon-film.mjs web/data/films/4_1.bin figure-eight.dat 1200` exports a scene from a
+precomputed film. Render it with
+`tachyon figure-eight.dat -shadow_filter_off -format PNG -o figure-eight.png`.
+The browser uses the same scene writer. To rebuild its vendored WebAssembly files, extract
+[Tachyon 0.99.5](https://mirrors.mit.edu/sage/spkg/upstream/tachyon/) and run
+`sh tools/build-tachyon-wasm.sh /path/to/tachyon` with Emscripten on the path.

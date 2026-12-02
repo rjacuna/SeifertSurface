@@ -13,7 +13,7 @@ const state = { spacing: 0.45, bandwidth: 1.2, bulge: 0.7, angular: isMobile ? 9
                 alpha: 0, kh: 0, radius: 0.25, maxsteps: 2500,                                  // the wire: kh is log10 of K/H, radius the tube's
                 every: 5, tangential: 0.3, perframe: 2, stop: -7,                                // the film
                 coloring: 'soap', opacity: 1, wireframe: false, wire: true, thick: 0.02, ghost: false, axes: false,
-                soapmin: 100, soapmax: 800, soapopacity: 0.35, envbright: 1.2, wiremetal: 'gold' };
+                rotate: false, soapmin: 100, soapmax: 800, soapopacity: 0.35, envbright: 1.2, wiremetal: 'gold' };
 let mesh = null, scaffold = null, wire = null, lastText = '', sizeRadius = 2;
 let phase = 'idle', settle = null, areas = [], lastStats = null, remarks = [];   // phase: idle | taming | settling
 let surfaceGeom = null, frontMesh = null, backMesh = null, soapMesh = null, ghostMesh = null, wireGroup = null, axesGroup = null, tubeMaterials = [];
@@ -29,6 +29,7 @@ view.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(40, view.clientWidth / view.clientHeight, 0.01, 200);
 camera.up.set(0, 0, 1);
+const rolledCamera = new THREE.PerspectiveCamera();
 const controls = new THREE.OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.dampingFactor = 0.12;
 controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
@@ -36,7 +37,8 @@ controls.addEventListener('change', requestRender);
 const keyLight = new THREE.DirectionalLight(0xffffff, 0.8); keyLight.position.set(-6, 4, 8); camera.add(keyLight); scene.add(camera);
 const ambient = new THREE.AmbientLight(0xffffff, 0.55); scene.add(ambient);
 const fill = new THREE.DirectionalLight(0xffffff, 0.35); fill.position.set(4, -5, -7); scene.add(fill);
-let dirty = true;
+const fullTurn = 2 * Math.PI, turnDuration = 4000;
+let dirty = true, roll = 0, lastFrame;
 function requestRender() { dirty = true; }
 // The film's triangles sorted back to front for the current view (the index buffer rewritten), so that its
 // overlapping sheets blend in depth order.  `sortedFor` remembers the view it was done for; a moved surface clears it.
@@ -60,13 +62,61 @@ function sortFilm() {
   for (let k = 0; k < F; k++) { const f = order[k]; idx[3 * k] = t[3 * f]; idx[3 * k + 1] = t[3 * f + 1]; idx[3 * k + 2] = t[3 * f + 2]; }
   surfaceGeom.index.needsUpdate = true;
 }
-(function loop() {
+function renderView(angle = roll) {
+  if (soap()) sortFilm();
+  // Roll a separate camera so the viewing direction and the key light stay fixed.
+  rolledCamera.copy(camera, false);
+  rolledCamera.rotateZ(-angle);
+  renderer.render(scene, rolledCamera);
+}
+requestAnimationFrame(function loop(time) {
   requestAnimationFrame(loop);
+  const elapsed = Math.min(time - (lastFrame ?? time), 100);
+  lastFrame = time;
+  if (state.rotate) roll = (roll + fullTurn * elapsed / turnDuration) % fullTurn;
   const moved = controls.update();
-  if (moved || dirty) { if (soap()) sortFilm(); renderer.render(scene, camera); dirty = false; }
-})();
+  if (moved || dirty || state.rotate) { renderView(); dirty = false; }
+});
 window.addEventListener('resize', () => { renderer.setSize(view.clientWidth, view.clientHeight); camera.aspect = view.clientWidth / view.clientHeight; camera.updateProjectionMatrix(); requestRender(); });
+async function captureRotation({ size = 480, preview = false } = {}) {
+  if (!mesh) throw new Error('Build a surface first.');
+  const { encodeRotation } = await import('./rotation-gif.mjs?v=20261202d');
+  if (!mesh) throw new Error('Build a surface first.');
+
+  const dimensions = renderer.getSize(new THREE.Vector2());
+  const pixelRatio = renderer.getPixelRatio();
+  const aspect = camera.aspect;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = preview ? size : Math.max(1, Math.round(size / Math.max(1, aspect)));
+  if (!preview && aspect < 1) canvas.width = Math.max(1, Math.round(size * aspect));
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  try {
+    renderer.setPixelRatio(1);
+    renderer.setSize(canvas.width, canvas.height, false);
+    camera.aspect = canvas.width / canvas.height;
+    camera.updateProjectionMatrix();
+    // Keep the lighting and antialiasing from the same rendered view throughout the loop.
+    renderView();
+    return encodeRotation(canvas, angle => {
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.save();
+      context.translate(canvas.width / 2, canvas.height / 2);
+      context.rotate(-angle);
+      context.drawImage(renderer.domElement, -canvas.width / 2, -canvas.height / 2);
+      context.restore();
+    }, preview ? { frames: 32, duration: 3840 } : undefined);
+  } finally {
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+    renderer.setPixelRatio(pixelRatio);
+    renderer.setSize(dimensions.x, dimensions.y);
+    requestRender();
+  }
+}
 function resetView() {
+  roll = 0;
   const R = sizeRadius, dist = R / Math.sin(Math.PI / 9) * 1.05;
   const el = 25 * Math.PI / 180, s3 = Math.cos(el), c3 = Math.sin(el), s5 = Math.sin(Math.PI / 5), c5 = Math.cos(Math.PI / 5);
   camera.position.set(dist * s3 * c5, -dist * s3 * s5, dist * c3);
@@ -118,31 +168,11 @@ const ghostMaterial = new THREE.MeshBasicMaterial({ color: 0x888888, wireframe: 
 // model already provides) by that colour, looked up at the thickness `thick` given per vertex in nanometres, times
 // cos θ_f for the angle of view.  Alpha is the film's opacity to what is behind it, rising at grazing angles; the
 // reflected light is added unweighted (custom blending), as a film's reflection is not dimmed by its transparency.
-const FILM_N = 1.333, LUT_MAX_NM = 1500, LUT_N = 512;
-function newtonColours() {
-  // Wyman, Sloan, Shirley (2013): analytic fits of the CIE 1931 colour matching functions
-  const g = (x, mu, s1, s2) => { const t = (x - mu) / (x < mu ? s1 : s2); return Math.exp(-0.5 * t * t); };
-  const xbar = l => 1.056 * g(l, 599.8, 37.9, 31.0) + 0.362 * g(l, 442.0, 16.0, 26.7) - 0.065 * g(l, 501.1, 20.4, 26.2);
-  const ybar = l => 0.821 * g(l, 568.8, 46.9, 40.5) + 0.286 * g(l, 530.9, 16.3, 31.1);
-  const zbar = l => 1.217 * g(l, 437.0, 11.8, 36.0) + 0.681 * g(l, 459.0, 26.0, 13.8);
-  const rho2 = Math.pow((FILM_N - 1) / (FILM_N + 1), 2), Rmax = 4 * rho2 / Math.pow(1 + rho2, 2);
-  const data = new Uint8Array(4 * LUT_N); let X0 = 0, Y0 = 0, Z0 = 0;
-  for (let l = 380; l <= 730; l += 2) { X0 += xbar(l); Y0 += ybar(l); Z0 += zbar(l); }   // a flat spectrum
-  for (let i = 0; i < LUT_N; i++) {
-    const d = LUT_MAX_NM * i / (LUT_N - 1); let X = 0, Y = 0, Z = 0;
-    for (let l = 380; l <= 730; l += 2) {
-      const c = Math.cos(4 * Math.PI * FILM_N * d / l), R = 2 * rho2 * (1 - c) / (1 + rho2 * rho2 - 2 * rho2 * c) / Rmax;
-      X += R * xbar(l); Y += R * ybar(l); Z += R * zbar(l);
-    }
-    X /= X0; Y /= Y0; Z /= Z0;                            // relative to the flat spectrum, so R ≡ 1 is white
-    let r = 3.2406 * X - 1.5372 * Y - 0.4986 * Z, gg = -0.9689 * X + 1.8758 * Y + 0.0415 * Z, b = 0.0557 * X - 0.2040 * Y + 1.0570 * Z;   // XYZ (D65 white) to linear sRGB
-    const m = Math.max(r, gg, b, 1);
-    data[4 * i] = Math.round(255 * Math.max(0, r / m)); data[4 * i + 1] = Math.round(255 * Math.max(0, gg / m)); data[4 * i + 2] = Math.round(255 * Math.max(0, b / m)); data[4 * i + 3] = 255;
-  }
-  const tex = new THREE.DataTexture(data, LUT_N, 1, THREE.RGBAFormat); tex.minFilter = tex.magFilter = THREE.LinearFilter; tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.needsUpdate = true;
-  return tex;
-}
-const soapUniforms = { uSoapOpacity: { value: state.soapopacity }, uNewton: { value: newtonColours() }, uLutMax: { value: LUT_MAX_NM } };
+const LUT_MAX_NM = SoapFilm.LUT_MAX_NM;
+const soapTexture = new THREE.DataTexture(SoapFilm.spectrum, SoapFilm.LUT_N, 1, THREE.RGBAFormat);
+soapTexture.minFilter = soapTexture.magFilter = THREE.LinearFilter;
+soapTexture.wrapS = soapTexture.wrapT = THREE.ClampToEdgeWrapping; soapTexture.needsUpdate = true;
+const soapUniforms = { uSoapOpacity: { value: state.soapopacity }, uNewton: { value: soapTexture }, uLutMax: { value: LUT_MAX_NM } };
 const soapShader = shader => {
   Object.assign(shader.uniforms, soapUniforms);
   const v0 = shader.vertexShader, f0 = shader.fragmentShader;
@@ -310,19 +340,9 @@ function applyOpacity() {
 // Laplacian so that it is smooth over many edges.
 function computeThickness() {
   if (!mesh || !surfaceGeom) return;
-  const V = mesh.pos.length / 3, p = mesh.pos, dmin = state.soapmin, dmax = Math.max(state.soapmax, state.soapmin + 10);
-  let zmin = Infinity, zmax = -Infinity; for (let v = 0; v < V; v++) { zmin = Math.min(zmin, p[3 * v + 2]); zmax = Math.max(zmax, p[3 * v + 2]); }
-  const h0 = (zmin + zmax) / 2, sc = 0.25 * (zmax - zmin) + 1e-9, d0 = new Float64Array(V);
-  for (let v = 0; v < V; v++) {
-    const x = p[3 * v], y = p[3 * v + 1], z = p[3 * v + 2];
-    const sig = 1 / (1 + Math.exp((z - h0) / sc)), eta = Math.sin(3.1 * x + 1.7) * Math.sin(2.3 * y - 0.4) * Math.cos(2.9 * z + 0.9) + 0.5 * Math.sin(5.3 * x - 2.1 * y + 1.2 * z);
-    d0[v] = mesh.fixed[v] ? dmax : dmin + (dmax - dmin) * sig + 0.05 * (dmax - dmin) * eta;
-  }
-  if (!mesh.topo) Minimal.prepare(mesh);
-  const l = Minimal.meanEdgeLength(mesh), r = Minimal.solve(mesh, d0, { dims: 1, dt: 8 * l * l, positive: true, tol: 1e-6 });
-  const a = surfaceGeom.attributes.thick.array;
-  for (let v = 0; v < V; v++) a[v] = Math.max(dmin, Math.min(dmax, r.x[v]));
-  surfaceGeom.attributes.thick.needsUpdate = true; requestRender();
+  const attribute = surfaceGeom.attributes.thick;
+  attribute.array.set(SoapFilm.thickness(mesh, Minimal, state.soapmin, state.soapmax));
+  attribute.needsUpdate = true; requestRender();
 }
 function rebuildDecorations() {
   disposeObject(axesGroup); axesGroup = buildAxes(sizeRadius * 0.9); axesGroup.visible = state.axes; group.add(axesGroup);
@@ -629,11 +649,83 @@ bindCheck('wire', 'wire', () => { if (wireGroup) wireGroup.visible = state.wire;
 bindRange('thick', 'thick', v => v.toFixed(3), kind => { if (kind === 'change') buildWire(); });
 bindCheck('ghost', 'ghost', () => { if (ghostMesh) ghostMesh.visible = state.ghost; });
 bindCheck('axes', 'axes', () => { if (axesGroup) axesGroup.visible = state.axes; });
+bindCheck('rotate', 'rotate', () => {});
+$('rotation-gif').addEventListener('click', async event => {
+  const button = event.currentTarget, status = $('gif-status');
+  button.disabled = true;
+  status.textContent = 'Rendering one rotation…';
+  await nextFrame();
+  try {
+    const { gif } = await captureRotation();
+    const url = URL.createObjectURL(gif);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'seifert-surface.gif';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    status.textContent = '';
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+$('tachyon-png').addEventListener('click', async event => {
+  const button = event.currentTarget, status = $('tachyon-status');
+  if (!mesh) { status.textContent = 'Build a surface first.'; return; }
+  button.disabled = true;
+  status.textContent = 'Ray tracing with Tachyon…';
+  let worker;
+  try {
+    const { tachyonScene } = await import('./tachyon-scene.mjs');
+    if (!mesh) throw new Error('Build a surface first.');
+    const aspect = camera.aspect;
+    const width = Math.max(1, Math.round(1600 * Math.min(aspect, 1)));
+    const height = Math.max(1, Math.round(1600 / Math.max(aspect, 1)));
+    const view = new THREE.PerspectiveCamera().copy(camera, false);
+    view.rotateZ(-roll);
+    const scene = tachyonScene(mesh, {
+      width, height, showWire: state.wire, wireRadius: state.thick,
+      camera: { eye: view.position.toArray(), direction: view.getWorldDirection(new THREE.Vector3()).toArray(),
+        up: new THREE.Vector3(0, 1, 0).applyQuaternion(view.quaternion).toArray(),
+        zoom: 0.5 / Math.tan(THREE.MathUtils.degToRad(view.getEffectiveFOV()) / 2) },
+      soap: { thickness: SoapFilm.thickness(mesh, Minimal, state.soapmin, state.soapmax),
+        color: SoapFilm.color, opacity: state.soapopacity },
+    });
+    worker = new Worker('js/tachyon-worker.js?v=20261202f');
+    const pixels = await new Promise((resolve, reject) => {
+      worker.onmessage = ({data}) => data.error ? reject(new Error(data.error)) : resolve(data.rgba);
+      worker.onerror = () => reject(new Error('Could not start Tachyon.'));
+      worker.postMessage({scene, width, height});
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = width; canvas.height = height;
+    canvas.getContext('2d').putImageData(new ImageData(pixels, width, height), 0, 0);
+    const image = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    if (!image) throw new Error('Could not encode the ray-traced image.');
+    const url = URL.createObjectURL(image);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'seifert-surface-tachyon.png';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    status.textContent = '';
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    worker?.terminate();
+    button.disabled = false;
+  }
+});
 $('reset-view').addEventListener('click', () => { if (mesh) sizeRadius = Math.max(sizeRadius * 0.5, wireRadius() * 1.05); resetView(); });
-$('snapshot').addEventListener('click', () => { renderer.render(scene, camera); const a = document.createElement('a'); a.href = renderer.domElement.toDataURL('image/png'); a.download = 'seifert-surface.png'; document.body.appendChild(a); a.click(); a.remove(); });
+$('snapshot').addEventListener('click', () => { renderView(); const a = document.createElement('a'); a.href = renderer.domElement.toDataURL('image/png'); a.download = 'seifert-surface.png'; document.body.appendChild(a); a.click(); a.remove(); });
 $('share').addEventListener('click', async () => { const url = shareLink(); try { await navigator.clipboard.writeText(url); $('share').textContent = 'Copied'; setTimeout(() => $('share').textContent = 'Copy link', 1200); } catch (e) { prompt('Link:', url); } });
 setTimeout(() => { $('hint').hidden = true; }, 9000);
-window.SEIFERT_DEBUG = { state, get mesh() { return mesh; }, get wire() { return wire; }, get phase() { return phase; }, build, startTaming, startSettling, setSoap, render: () => renderer.render(scene, camera), canvas: renderer.domElement, Seifert, Minimal, Wire };
+window.SEIFERT_DEBUG = { state, get mesh() { return mesh; }, get wire() { return wire; }, get phase() { return phase; }, build, startTaming, startSettling, setSoap, captureRotation, render: renderView, canvas: renderer.domElement, Seifert, Minimal, Wire };
 const initial = decodeURIComponent((location.hash || '').slice(1));
 build(initial || '12n242');
 })();

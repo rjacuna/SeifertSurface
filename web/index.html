@@ -22,7 +22,7 @@
   </div>
   <div id="info"></div>
 </div>
-<aside id="drawer" aria-label="Options">
+<aside id="drawer" aria-label="Settings">
   <div class="tabs">
     <button class="tab" type="button" data-section="surface" aria-controls="section-surface" aria-expanded="false">Surface</button>
     <button class="tab" type="button" data-section="wire" aria-controls="section-wire" aria-expanded="false">Wire</button>
@@ -74,7 +74,11 @@
       <label>Wire thickness (× radius) <span class="val" id="v-thick"></span><input id="thick" type="range" min="0.005" max="0.06" step="0.005"></label>
       <label title="The starting scaffold, as a faint wireframe">Starting surface <input id="ghost" type="checkbox"></label>
       <label>Axes <input id="axes" type="checkbox"></label>
-      <div class="row"><button id="reset-view">Reset view</button><button id="snapshot">PNG</button><button id="share">Copy link</button></div>
+      <label>Rotate automatically <input id="rotate" type="checkbox"></label>
+      <div class="row"><button id="reset-view">Reset view</button><button id="snapshot">PNG</button><button id="rotation-gif" type="button">Export GIF</button><button id="share">Copy link</button></div>
+      <p id="gif-status" class="help" role="status"></p>
+      <div class="row"><button id="tachyon-png" type="button">Ray-trace PNG</button></div>
+      <p id="tachyon-status" class="help" role="status"></p>
     </section>
   </div>
 </aside>
@@ -88,6 +92,7 @@
 <script src="js/minimal.js"></script>
 <script src="js/wire.js"></script>
 <script src="js/precomputed.js"></script>
-<script src="js/app.js"></script>
+<script src="js/soap-film.js?v=20261202e"></script>
+<script src="js/app.js?v=20261202f"></script>
 </body>
 </html>
